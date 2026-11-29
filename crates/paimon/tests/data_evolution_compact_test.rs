@@ -159,7 +159,13 @@ async fn execute(table: &Table) -> (CompactPlan, Vec<CompactResult>) {
 
 #[tokio::test]
 async fn compact_merges_contiguous_ranges_and_latest_columns_without_reassigning_rows() {
-    for format in ["parquet", "orc", "avro", "row"] {
+    for format in [
+        "parquet",
+        #[cfg(feature = "format-orc")]
+        "orc",
+        "avro",
+        "row",
+    ] {
         let table = table(&[
             ("file.format", format),
             ("file.compression", "none"),

@@ -287,7 +287,13 @@ async fn ignored_legacy_retracts_can_compact_to_empty_and_accept_new_records() {
 
 #[tokio::test]
 async fn aggregation_compaction_keeps_listagg_state_across_formats() {
-    for format in ["parquet", "orc", "avro", "row"] {
+    for format in [
+        "parquet",
+        #[cfg(feature = "format-orc")]
+        "orc",
+        "avro",
+        "row",
+    ] {
         let schema = Schema::builder()
             .column("id", DataType::Int(IntType::new()))
             .column("value", DataType::VarChar(VarCharType::string_type()))

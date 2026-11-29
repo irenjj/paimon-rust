@@ -21,6 +21,8 @@ pub(crate) mod aggregator;
 mod audit_log_table;
 #[cfg(test)]
 mod authorized_write_tests;
+#[cfg(feature = "internal-api")]
+pub mod backfill_bridge;
 mod batch_vector_search_builder;
 pub(crate) mod bin_pack;
 mod bitmap_global_index_format;

@@ -1391,6 +1391,8 @@ pub(crate) struct DataEvolutionPartialWriter {
     writers: HashMap<WriterKey, DataFileWriter>,
     check_from_snapshots: HashMap<WriterBaseKey, i64>,
     blob_uri_reader_factory: Option<Arc<dyn crate::io::UriReaderFactory>>,
+    #[cfg(feature = "internal-api")]
+    backfill: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1417,6 +1419,14 @@ impl DataEvolutionPartialWriter {
     ///
     /// `write_columns` specifies which table columns this write covers (the SET targets).
     pub fn new(table: &Table, write_columns: Vec<String>) -> Result<Self> {
+        Self::new_with_file_indexes(table, write_columns, true)
+    }
+
+    fn new_with_file_indexes(
+        table: &Table,
+        write_columns: Vec<String>,
+        file_indexes: bool,
+    ) -> Result<Self> {
         let schema = table.schema();
         let core_options = CoreOptions::new(schema.options());
 
@@ -1430,7 +1440,11 @@ impl DataEvolutionPartialWriter {
         let partition_keys: Vec<String> = schema.partition_keys().to_vec();
         let fields = schema.fields();
         let mut write_sets = Self::build_write_sets(&write_columns, fields, &core_options)?;
-        let file_index_options = FileIndexOptions::parse(schema.options(), fields)?;
+        let file_index_options = if file_indexes {
+            FileIndexOptions::parse(schema.options(), fields)?
+        } else {
+            None
+        };
         for write_set in &mut write_sets {
             write_set.file_index_options = file_index_options
                 .as_ref()
@@ -1470,7 +1484,39 @@ impl DataEvolutionPartialWriter {
             writers: HashMap::new(),
             check_from_snapshots: HashMap::new(),
             blob_uri_reader_factory: None,
+            #[cfg(feature = "internal-api")]
+            backfill: false,
         })
+    }
+
+    #[cfg(feature = "internal-api")]
+    pub(super) fn for_backfill(table: &Table, write_columns: Vec<String>) -> Result<Self> {
+        let mut writer = Self::new_with_file_indexes(table, write_columns, false)?;
+        for set in &mut writer.write_sets {
+            if matches!(set.kind, PartialFileKind::Blob(_)) {
+                return Err(crate::Error::Unsupported {
+                    message: "Backfill cannot write dedicated Blob columns".into(),
+                });
+            }
+            // Every physical column set must span the entire anchor range.
+            set.target_file_size = i64::MAX;
+            set.omit_write_cols = false;
+        }
+        writer.backfill = true;
+        Ok(writer)
+    }
+
+    #[cfg(feature = "internal-api")]
+    pub(super) fn set_backfill_file_prefix(&mut self, prefix: String) {
+        self.format_options
+            .insert("data-file.prefix".into(), prefix);
+    }
+
+    #[cfg(feature = "internal-api")]
+    pub(super) fn backfill_file_layout(&self) -> impl Iterator<Item = (&str, &[String])> {
+        self.write_sets
+            .iter()
+            .map(|set| (set.file_format.as_str(), set.write_columns.as_slice()))
     }
 
     fn build_write_sets(
@@ -1715,6 +1761,10 @@ impl DataEvolutionPartialWriter {
             (!write_set.omit_write_cols).then(|| write_set.write_columns.clone()),
         )?
         .with_file_index(write_set.file_index_options.clone());
+        #[cfg(feature = "internal-api")]
+        if self.backfill {
+            return Ok(writer.without_row_sidecar().in_existing_bucket());
+        }
         Ok(
             if self
                 .write_sets
@@ -1752,7 +1802,7 @@ impl DataEvolutionPartialWriter {
         })
     }
 
-    async fn abort(&mut self) {
+    pub(super) async fn abort(&mut self) {
         for writer in self.writers.values_mut() {
             writer.abort().await;
         }

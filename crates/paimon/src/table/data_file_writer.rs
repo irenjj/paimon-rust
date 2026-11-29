@@ -82,6 +82,7 @@ pub(crate) struct DataFileWriter {
     /// prepare_commit hands the files to the caller.
     created_paths: Vec<String>,
     delete_file_upon_abort: bool,
+    create_bucket_directory: bool,
 }
 
 impl DataFileWriter {
@@ -149,6 +150,7 @@ impl DataFileWriter {
             resources: None,
             created_paths: Vec::new(),
             delete_file_upon_abort: true,
+            create_bucket_directory: true,
         })
     }
 
@@ -226,6 +228,12 @@ impl DataFileWriter {
     /// including for its normal columns.
     pub(super) fn without_row_sidecar(mut self) -> Self {
         self.row_sidecar_enabled = false;
+        self
+    }
+
+    #[cfg(feature = "internal-api")]
+    pub(super) fn in_existing_bucket(mut self) -> Self {
+        self.create_bucket_directory = false;
         self
     }
 
@@ -317,7 +325,9 @@ impl DataFileWriter {
             .new_file_name(&self.data_file_prefix, &self.file_format);
         let location = self.paths.new_path(&file_name)?;
         let bucket_dir = location.parent();
-        self.file_io.mkdirs(&format!("{bucket_dir}/")).await?;
+        if self.create_bucket_directory {
+            self.file_io.mkdirs(&format!("{bucket_dir}/")).await?;
+        }
 
         let file_path = location.path.clone();
         self.created_paths.push(file_path.clone());
