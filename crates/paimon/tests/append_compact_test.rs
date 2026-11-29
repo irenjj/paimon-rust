@@ -117,7 +117,13 @@ async fn execute(table: &Table, plan: &CompactPlan) -> Vec<CompactResult> {
 
 #[tokio::test]
 async fn compact_preserves_duplicates_nulls_old_snapshots_and_incremental_events() {
-    for format in ["parquet", "orc", "avro", "row"] {
+    for format in [
+        "parquet",
+        #[cfg(feature = "format-orc")]
+        "orc",
+        "avro",
+        "row",
+    ] {
         let table = table(schema(&[
             ("file.format", format),
             ("file.compression", "none"),

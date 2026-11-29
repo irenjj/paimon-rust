@@ -127,7 +127,13 @@ async fn state(table: &Table) -> Vec<(Option<i32>, Option<i32>, Option<i32>)> {
 
 #[tokio::test]
 async fn first_row_compaction_preserves_earliest_rows_and_future_writes() {
-    for format in ["parquet", "orc", "avro", "row"] {
+    for format in [
+        "parquet",
+        #[cfg(feature = "format-orc")]
+        "orc",
+        "avro",
+        "row",
+    ] {
         let table = table(&[
             ("merge-engine", "first-row"),
             ("file.format", format),
@@ -156,7 +162,13 @@ async fn first_row_compaction_preserves_earliest_rows_and_future_writes() {
 
 #[tokio::test]
 async fn partial_update_compaction_combines_sparse_columns_and_keeps_sequence_metadata() {
-    for format in ["parquet", "orc", "avro", "row"] {
+    for format in [
+        "parquet",
+        #[cfg(feature = "format-orc")]
+        "orc",
+        "avro",
+        "row",
+    ] {
         let table = partial(&[("file.format", format), ("file.compression", "none")]).await;
         write_batch(&table, &update(Some(1), Some(10), None, 0)).await;
         write_batch(&table, &update(None, None, Some(20), 0)).await;

@@ -195,7 +195,13 @@ async fn pk_compaction_rejects_concurrent_overlapping_positive_level_files() {
 
 #[tokio::test]
 async fn pk_compaction_flushes_small_buffers_without_fragmenting_files() {
-    for format in ["parquet", "orc", "avro", "row"] {
+    for format in [
+        "parquet",
+        #[cfg(feature = "format-orc")]
+        "orc",
+        "avro",
+        "row",
+    ] {
         let table = table(&[
             ("file.format", format),
             ("file.compression", "none"),
@@ -287,7 +293,13 @@ async fn pk_compaction_rolls_by_bytes_without_a_row_limit() {
 
 #[tokio::test]
 async fn pk_compaction_merges_versions_and_preserves_sequences_deletes_and_history() {
-    for format in ["parquet", "orc", "avro", "row"] {
+    for format in [
+        "parquet",
+        #[cfg(feature = "format-orc")]
+        "orc",
+        "avro",
+        "row",
+    ] {
         let table = table(&[
             ("file.format", format),
             ("file.compression", "none"),

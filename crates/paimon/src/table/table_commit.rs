@@ -219,6 +219,8 @@ pub struct TableCommit {
     partition_default_name: String,
     snapshot_properties: Option<HashMap<String, String>>,
     commit_callbacks: Vec<Arc<dyn CommitCallback>>,
+    #[cfg(feature = "internal-api")]
+    backfill: bool,
 }
 
 impl TableCommit {
@@ -265,6 +267,8 @@ impl TableCommit {
             partition_default_name,
             snapshot_properties: None,
             commit_callbacks: Vec::new(),
+            #[cfg(feature = "internal-api")]
+            backfill: false,
         }
     }
 
@@ -371,6 +375,16 @@ impl TableCommit {
     /// while retaining its publication environment and retry configuration.
     pub fn with_snapshot_properties(mut self, properties: HashMap<String, String>) -> Self {
         self.snapshot_properties = (!properties.is_empty()).then_some(properties);
+        self
+    }
+
+    /// The schema in this table handle is staged. The backfill publisher
+    /// validates and installs it after snapshot preparation.
+    #[cfg(feature = "internal-api")]
+    pub(super) fn with_backfill_publication(mut self, publisher: Arc<dyn SnapshotCommit>) -> Self {
+        self.snapshot_commit = publisher;
+        self.backfill = true;
+        self.commit_max_retries = 0;
         self
     }
 
@@ -634,18 +648,22 @@ impl TableCommit {
         let changelog_entries = self.messages_to_changelog_entries(&commit_messages);
         let new_index_entries = self.messages_to_index_entries(&commit_messages);
         let check_from_snapshot = Self::check_from_snapshot(&commit_messages)?;
-        self.commit_with_maintenance(
-            CommitEntriesPlan::Direct {
-                entries,
-                changelog_entries,
-                new_index_entries,
-                check_from_snapshot,
-            },
-            Some(expected_snapshot_id),
-            commit_identifier,
-            false,
-        )
-        .await
+        let plan = CommitEntriesPlan::Direct {
+            entries,
+            changelog_entries,
+            new_index_entries,
+            check_from_snapshot,
+        };
+        #[cfg(feature = "internal-api")]
+        if self.backfill {
+            // The backfill must publish exactly one snapshot and leave the
+            // baseline data files intact, independent of maintenance options.
+            self.try_commit(plan, Some(expected_snapshot_id), commit_identifier, false)
+                .await?;
+            return Ok(());
+        }
+        self.commit_with_maintenance(plan, Some(expected_snapshot_id), commit_identifier, false)
+            .await
     }
 
     /// Overwrite partitions with new data.
@@ -1648,16 +1666,7 @@ impl TableCommit {
                 .write_index_manifest(file_io, &manifest_dir, entries, created_files)
                 .await?;
         }
-        let schema_id = if update_files.is_empty() {
-            self.latest_schema_id().await?
-        } else {
-            // Every CAS retry resolves the schema again. Validate against the
-            // same schema recorded by this attempt, including catalog-only DDL.
-            let schema = self.latest_row_id_schema().await?;
-            self.validate_row_id_update_fields(&schema, &update_files)
-                .await?;
-            schema.id()
-        };
+        let schema_id = self.snapshot_schema_id(&update_files).await?;
         let statistics_file = self
             .inherited_statistics(latest_snapshot.as_ref(), schema_id)
             .await?;
@@ -1687,6 +1696,25 @@ impl TableCommit {
         let statistics = self.generate_partition_statistics(&resolved.entries)?;
 
         Ok((snapshot, statistics))
+    }
+
+    async fn snapshot_schema_id(&self, update_files: &[DataFileMeta]) -> Result<i64> {
+        #[cfg(feature = "internal-api")]
+        if self.backfill {
+            let target = self.table.schema();
+            self.validate_row_id_update_fields(target, update_files)
+                .await?;
+            return Ok(target.id());
+        }
+        if update_files.is_empty() {
+            return self.latest_schema_id().await;
+        }
+        // Every CAS retry resolves the schema again. Validate against the
+        // same schema recorded by this attempt, including catalog-only DDL.
+        let schema = self.latest_row_id_schema().await?;
+        self.validate_row_id_update_fields(&schema, update_files)
+            .await?;
+        Ok(schema.id())
     }
 
     async fn latest_schema_id(&self) -> Result<i64> {

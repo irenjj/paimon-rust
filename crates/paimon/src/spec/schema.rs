@@ -2575,7 +2575,7 @@ impl Schema {
         }
     }
 
-    fn contains_blob_type(data_type: &DataType) -> bool {
+    pub(crate) fn contains_blob_type(data_type: &DataType) -> bool {
         match data_type {
             DataType::Blob(_) => true,
             DataType::Array(array) => Self::contains_blob_type(array.element_type()),

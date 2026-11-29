@@ -47,6 +47,9 @@ pub use catalog::Catalog;
 pub use catalog::CatalogFactory;
 pub use catalog::FileSystemCatalog;
 
+#[cfg(feature = "internal-api")]
+pub use table::backfill_bridge;
+
 pub use table::{
     BlobReader, BlobStream, CommitMessage, DataEvolutionDeleteWriter, DataEvolutionWriter,
     DataSplit, DataSplitBuilder, DeletionFile, IncrementalPlan, IncrementalScan,
